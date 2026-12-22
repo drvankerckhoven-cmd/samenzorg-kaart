@@ -27,6 +27,39 @@ function formatEuropeseDatum(isoDate) {
   return `${dag}/${maand}/${jaar}`;
 }
 
+const EXTRA_LABELS = {
+  nl: {
+    locatie: 'Locatie',
+    alfabetisch: 'Alfabetisch',
+    opDatum: 'Op datum',
+    vertaalTekst: 'Vertaal tekst',
+  },
+  fr: {
+    locatie: 'Lieu',
+    alfabetisch: 'Alphabétique',
+    opDatum: 'Par date',
+    vertaalTekst: 'Traduire le texte',
+  },
+  en: {
+    locatie: 'Location',
+    alfabetisch: 'Alphabetical',
+    opDatum: 'By date',
+    vertaalTekst: 'Translate text',
+  },
+  de: {
+    locatie: 'Standort',
+    alfabetisch: 'Alphabetisch',
+    opDatum: 'Nach Datum',
+    vertaalTekst: 'Text übersetzen',
+  },
+  es: {
+    locatie: 'Ubicación',
+    alfabetisch: 'Alfabético',
+    opDatum: 'Por fecha',
+    vertaalTekst: 'Traducir texto',
+  },
+};
+
 export default function Home() {
   const [currentLang, setCurrentLang] = useState('nl');
   const [waypoints, setWaypoints] = useState([]);
@@ -36,6 +69,7 @@ export default function Home() {
   const [zoekterm, setZoekterm] = useState('');
   const [selectType, setSelectType] = useState('Alles');
   const [selectDomein, setSelectDomein] = useState('Alles');
+  const [sorteerOptie, setSorteerOptie] = useState('alfabetisch'); // 'alfabetisch' of 'datum'
 
   // Standaard datums: vandaag tot 12 maanden vooruit
   const vandaag = new Date();
@@ -46,6 +80,7 @@ export default function Home() {
   const [datumTot, setDatumTot] = useState(getIsoDate(eenJaarLater));
 
   const t = translations[currentLang] || translations.nl;
+  const extra = EXTRA_LABELS[currentLang] || EXTRA_LABELS.nl;
 
   const vertaalType = useCallback((dbType) => {
     if (!dbType) return '';
@@ -169,6 +204,13 @@ export default function Home() {
   });
 
   gefilterdeWaypoints.sort((a, b) => {
+    if (sorteerOptie === 'datum') {
+      const datumA = a.event_date ? new Date(a.event_date).getTime() : Infinity;
+      const datumB = b.event_date ? new Date(b.event_date).getTime() : Infinity;
+      if (datumA !== datumB) {
+        return datumA - datumB;
+      }
+    }
     const naamA = a.naam ? a.naam.trim() : '';
     const naamB = b.naam ? b.naam.trim() : '';
     return naamA.localeCompare(naamB, currentLang, { sensitivity: 'base' });
@@ -292,13 +334,37 @@ export default function Home() {
           </div>
         </div>
 
-        {/* Interactieve Kaart (VERGEET DE SPATIE TUSSEN < EN Map NIET WEG TE HALEN!) */}
         <div className="mb-8">
-          <Map waypoints={kaartWaypoints} onMarkerClick={handleMarkerClick} />
         </div>
 
-        <div className="flex items-center justify-between mb-4">
-          <h2 className="text-2xl font-bold text-slate-900">{t.search.overviewTitle}</h2>
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+          <div className="flex flex-wrap items-center gap-3">
+            <h2 className="text-2xl font-bold text-slate-900">{t.search.overviewTitle}</h2>
+            <div className="inline-flex rounded-md shadow-sm border border-slate-300 overflow-hidden text-sm">
+              <button
+                type="button"
+                onClick={() => setSorteerOptie('alfabetisch')}
+                className={`px-3 py-1.5 font-medium transition-colors ${
+                  sorteerOptie === 'alfabetisch'
+                    ? 'bg-emerald-600 text-white'
+                    : 'bg-white text-slate-700 hover:bg-slate-100'
+                }`}
+              >
+                {t.search.sortAlphabetical || extra.alfabetisch}
+              </button>
+              <button
+                type="button"
+                onClick={() => setSorteerOptie('datum')}
+                className={`px-3 py-1.5 font-medium border-l border-slate-300 transition-colors ${
+                  sorteerOptie === 'datum'
+                    ? 'bg-emerald-600 text-white'
+                    : 'bg-white text-slate-700 hover:bg-slate-100'
+                }`}
+              >
+                {t.search.sortByDate || extra.opDatum}
+              </button>
+            </div>
+          </div>
           <span className="text-sm text-slate-500 font-medium">
             {gefilterdeWaypoints.length} {t.search.shown} {waypoints.length} {t.search.shownEnd}
           </span>
@@ -341,7 +407,7 @@ export default function Home() {
                   </div>
 
                   <p className="text-sm text-slate-500 mb-2">
-                    Type: {vertaalType(item.type)} | Locatie: {locatieDelen.join(', ')}
+                    Type: {vertaalType(item.type)} | {t.search.locationLabel || extra.locatie}: {locatieDelen.join(', ')}
                   </p>
                   
                   {item.contact && <p className="text-sm text-slate-700">Tel: {item.contact}</p>}
@@ -349,9 +415,21 @@ export default function Home() {
                   {item.website && <p className="text-sm text-slate-700">Website: <a href={item.website.startsWith('http') ? item.website : `https://${item.website}`} target="_blank" rel="noopener noreferrer" className="text-emerald-600 underline">{item.website}</a></p>}
 
                   {item.description && (
-                    <p className="text-sm text-slate-600 my-2 italic bg-slate-50 p-2 rounded border border-slate-100">
-                      "{item.description}"
-                    </p>
+                    <div className="my-2 bg-slate-50 p-2 rounded border border-slate-100">
+                      <p className="text-sm text-slate-600 italic">
+                        "{item.description}"
+                      </p>
+                      {currentLang !== 'nl' && (
+                        <a
+                          href={`https://translate.google.com/?sl=auto&tl=${currentLang}&text=${encodeURIComponent(item.description)}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-block mt-1 text-xs font-medium text-emerald-700 hover:text-emerald-900 underline"
+                        >
+                          {t.search.translateText || extra.vertaalTekst} ↗
+                        </a>
+                      )}
+                    </div>
                   )}
                   {item.domeinen && item.domeinen.length > 0 && (
                     <div className="flex flex-wrap gap-1 mt-3">
