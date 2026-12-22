@@ -47,6 +47,13 @@ const VELDEN = [
 ];
 
 export default function AdminDeduplicatiePage() {
+  const [session, setSession] = useState(null);
+  const [authLaden, setAuthLaden] = useState(true);
+  const [loginEmail, setLoginEmail] = useState('');
+  const [loginWachtwoord, setLoginWachtwoord] = useState('');
+  const [loginFout, setLoginFout] = useState(null);
+  const [loginBezig, setLoginBezig] = useState(false);
+
   const [rijen, setRijen] = useState([]);
   const [genegeerd, setGenegeerd] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -55,7 +62,45 @@ export default function AdminDeduplicatiePage() {
   const [keuzes, setKeuzes] = useState({});
   const [bezig, setBezig] = useState(false);
 
+  // Controleer of de beheerder al is ingelogd
+  useEffect(() => {
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      setSession(session);
+      setAuthLaden(false);
+    });
+
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      setSession(session);
+    });
+
+    return () => subscription.unsubscribe();
+  }, []);
+
+  const handleLogin = async (e) => {
+    e.preventDefault();
+    setLoginFout(null);
+    setLoginBezig(true);
+
+    const { error } = await supabase.auth.signInWithPassword({
+      email: loginEmail.trim(),
+      password: loginWachtwoord,
+    });
+
+    if (error) {
+      setLoginFout('Ongeldig e-mailadres of wachtwoord.');
+    }
+    setLoginBezig(false);
+  };
+
+  const handleLogout = async () => {
+    await supabase.auth.signOut();
+    setRijen([]);
+    setGenegeerd([]);
+    setActiefPaar(null);
+  };
+
   const laadGegevens = useCallback(async () => {
+    if (!session) return;
     setLoading(true);
     const [resRijen, resGenegeerd] = await Promise.all([
       supabase.from('waypoints_test_import').select('*').order('id', { ascending: true }),
@@ -72,11 +117,13 @@ export default function AdminDeduplicatiePage() {
       setGenegeerd(resGenegeerd.data);
     }
     setLoading(false);
-  }, []);
+  }, [session]);
 
   useEffect(() => {
-    laadGegevens();
-  }, [laadGegevens]);
+    if (session) {
+      laadGegevens();
+    }
+  }, [session, laadGegevens]);
 
   // Zoek automatisch naar mogelijke dubbele paren
   const dubbeleParen = useMemo(() => {
@@ -189,7 +236,6 @@ export default function AdminDeduplicatiePage() {
       else nieuwRecord[key] = combineerWaarden(actiefPaar.a[key], actiefPaar.b[key]) || null;
     });
 
-    // 1. Update record A met de gekozen/samengevoegde velden
     const { error: errUpdate } = await supabase
       .from('waypoints_test_import')
       .update(nieuwRecord)
@@ -201,7 +247,6 @@ export default function AdminDeduplicatiePage() {
       return;
     }
 
-    // 2. Verwijder het dubbele record B
     const { error: errDelete } = await supabase
       .from('waypoints_test_import')
       .delete()
@@ -223,6 +268,70 @@ export default function AdminDeduplicatiePage() {
     setBezig(false);
   };
 
+  if (authLaden) {
+    return (
+      <main className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
+        <p className="text-slate-500 text-sm">Toegang controleren...</p>
+      </main>
+    );
+  }
+
+  // Niet ingelogd? Toon alleen het veilige inlogscherm
+  if (!session) {
+    return (
+      <main className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
+        <div className="w-full max-w-sm bg-white p-6 rounded-lg border border-slate-200 shadow-sm">
+          <h1 className="text-xl font-bold text-slate-900 mb-1">Admin Login</h1>
+          <p className="text-sm text-slate-600 mb-5">
+            Log in met je beheerdersaccount om de gegevens te beheren.
+          </p>
+
+          {loginFout && (
+            <div className="mb-4 p-2.5 rounded text-sm bg-rose-50 text-rose-800 border border-rose-200">
+              {loginFout}
+            </div>
+          )}
+
+          <form onSubmit={handleLogin} className="flex flex-col gap-3">
+            <div>
+              <label className="block text-xs font-semibold uppercase text-slate-600 mb-1">
+                E-mailadres
+              </label>
+              <input
+                type="email"
+                required
+                value={loginEmail}
+                onChange={(e) => setLoginEmail(e.target.value)}
+                className="w-full p-2.5 text-sm border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold uppercase text-slate-600 mb-1">
+                Wachtwoord
+              </label>
+              <input
+                type="password"
+                required
+                value={loginWachtwoord}
+                onChange={(e) => setLoginWachtwoord(e.target.value)}
+                className="w-full p-2.5 text-sm border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={loginBezig}
+              className="mt-2 w-full py-2.5 text-sm font-semibold bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-400 text-white rounded transition-colors"
+            >
+              {loginBezig ? 'Inloggen...' : 'Inloggen'}
+            </button>
+          </form>
+        </div>
+      </main>
+    );
+  }
+
   return (
     <main className="min-h-screen bg-slate-50 p-4 md:p-8 text-slate-800">
       <div className="max-w-6xl mx-auto">
@@ -232,15 +341,23 @@ export default function AdminDeduplicatiePage() {
               Admin Test: Mogelijke dubbelen ({dubbeleParen.length})
             </h1>
             <p className="text-sm text-slate-600">
-              Werkt veilig op <code>waypoints_test_import</code> ({rijen.length} rijen totaal).
+              Ingelogd als <strong>{session.user.email}</strong> · {rijen.length} rijen in <code>waypoints_test_import</code>.
             </p>
           </div>
-          <button
-            onClick={laadGegevens}
-            className="px-4 py-2 text-sm font-medium bg-white border border-slate-300 rounded hover:bg-slate-100"
-          >
-            ↻ Ververs
-          </button>
+          <div className="flex gap-2">
+            <button
+              onClick={laadGegevens}
+              className="px-4 py-2 text-sm font-medium bg-white border border-slate-300 rounded hover:bg-slate-100"
+            >
+              ↻ Ververs
+            </button>
+            <button
+              onClick={handleLogout}
+              className="px-4 py-2 text-sm font-medium bg-rose-50 text-rose-700 border border-rose-200 rounded hover:bg-rose-100"
+            >
+              Uitloggen
+            </button>
+          </div>
         </div>
 
         {melding && (
