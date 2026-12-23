@@ -132,6 +132,27 @@ export default function Home() {
     fetchWaypoints();
   }, [fetchWaypoints]);
 
+  // Lees URL-parameters uit bij het openen (bijv. ?type=activiteit of ?lang=fr)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+
+    const typeParam = (params.get('type') || '').toLowerCase().trim();
+    if (typeParam === 'activiteit' || typeParam === 'activiteiten') {
+      setSelectType('Activiteit');
+      setSorteerOptie('datum'); // handig: bij activiteiten meteen op datum sorteren
+    } else if (typeParam === 'zorgverlener' || typeParam === 'zorgverleners') {
+      setSelectType('Zorgverlener');
+    } else if (typeParam === 'organisatie' || typeParam === 'organisaties' || typeParam === 'initiatief') {
+      setSelectType('Organisatie / Initiatief');
+    }
+
+    const langParam = (params.get('lang') || '').toLowerCase().trim();
+    if (langParam && translations[langParam]) {
+      setCurrentLang(langParam);
+    }
+  }, []);
+
   // Klik op een marker op de kaart: scroll naar het overzichtskaartje en laat het oplichten
   const handleMarkerClick = useCallback((geklikteItems) => {
     if (!geklikteItems || geklikteItems.length === 0) return;
