@@ -334,7 +334,7 @@ export default function Home() {
           </div>
         </div>
 
-        <div className="mb-8">
+        <div className="mb-8 w-full h-[500px]">
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
