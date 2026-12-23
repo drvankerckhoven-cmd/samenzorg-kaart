@@ -335,7 +335,8 @@ export default function Home() {
         </div>
 
         <div className="mb-8 w-full h-[500px]">
-        </div>
+  <Map waypoints={kaartWaypoints} onMarkerClick={handleMarkerClick} />
+</div>
 
         <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
           <div className="flex flex-wrap items-center gap-3">
