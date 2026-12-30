@@ -71,25 +71,48 @@ export default function TestWaypointsPage() {
   const fetchTestWaypoints = useCallback(async () => {
     setLoading(true);
     setFetchError('');
-    const { data, error } = await supabase
-      .from('waypoints_test_import')
-      .select('*');
 
-    if (error) {
-      console.error('Fout bij ophalen testdata:', error);
-      setFetchError(error.message || 'Kon testdata niet ophalen.');
-      setWaypoints([]);
-    } else {
-      const mapped = (data || []).map((row) => ({
-        ...row,
-        // Koppel de testkolommen aan de namen die  en het overzicht verwachten
-        adres: row.straat_nummer || '',
-        gemeente: [row.postcode, row.dorp].filter(Boolean).join(' '),
-        contact: row.telefoon || '',
-        domeinen: row.beroep ? [row.beroep] : [],
-      }));
-      setWaypoints(mapped);
+    let allRows = [];
+    let from = 0;
+    const step = 1000;
+
+    while (true) {
+      const { data, error } = await supabase
+        .from('waypoints_test_import')
+        .select('*')
+        .range(from, from + step - 1);
+
+      if (error) {
+        console.error('Fout bij ophalen testdata:', error);
+        setFetchError(error.message || 'Kon testdata niet ophalen.');
+        setWaypoints([]);
+        setLoading(false);
+        return;
+      }
+
+      if (!data || data.length === 0) break;
+      allRows = allRows.concat(data);
+      if (data.length < step) break;
+      from += step;
     }
+
+    const toNumber = (val) => {
+      if (val === null || val === undefined || val === '') return null;
+      const num = parseFloat(String(val).replace(',', '.'));
+      return Number.isFinite(num) ? num : null;
+    };
+
+    const mapped = allRows.map((row) => ({
+      ...row,
+      latitude: toNumber(row.latitude),
+      longitude: toNumber(row.longitude),
+      adres: row.straat_nummer || '',
+      gemeente: [row.postcode, row.dorp].filter(Boolean).join(' '),
+      contact: row.telefoon || '',
+      domeinen: row.beroep ? [row.beroep] : [],
+    }));
+
+    setWaypoints(mapped);
     setLoading(false);
   }, []);
 
