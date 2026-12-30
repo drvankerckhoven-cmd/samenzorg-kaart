@@ -311,7 +311,7 @@ export default function TestWaypointsPage() {
 
         {/* Kaart (HAAL DE SPATIE TUSSEN < EN Map WEG!) */}
         <div className="mb-8 w-full h-[500px]">
-          < Map waypoints={kaartWaypoints} onMarkerClick={handleMarkerClick} />
+          <Map waypoints={kaartWaypoints} onMarkerClick={handleMarkerClick} />
         </div>
 
         <div className="flex items-center justify-between mb-4">
