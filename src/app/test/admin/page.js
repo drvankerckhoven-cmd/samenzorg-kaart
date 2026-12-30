@@ -351,38 +351,121 @@ export default function TestAdminPage() {
       const parts = [row.straat_nummer, row.postcode, row.dorp, row.land || 'Belgium'].filter(Boolean);
       const query = parts.join(', ');
 
-      try {
-        const res = await fetch(
-          `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(query)}`
-        );
-        const json = await res.json();
+      const schoonStraat = (row.straat_nummer || '')
 
-        if (json && json.length > 0) {
-          const lat = parseFloat(json[0].lat);
-          const lon = parseFloat(json[0].lon);
-          const isExact = Boolean(row.straat_nummer && row.straat_nummer.trim() !== '');
+.replace(/\b(bus|bte|b\.|app|verdiep|gelijkvloers|glv)\b.*$/i, '')
 
-          const { error } = await supabase
-            .from('waypoints_test_import')
-            .update({ latitude: lat, longitude: lon, is_exact: isExact })
-            .eq('id', row.id);
+.trim();
 
-          if (!error) {
-            found++;
-            setRijen((prev) =>
-              prev.map((r) =>
-                r.id === row.id ? { ...r, latitude: lat, longitude: lon, is_exact: isExact } : r
-              )
-            );
-          } else {
-            failed++;
-          }
-        } else {
-          failed++;
-        }
-      } catch {
-        failed++;
-      }
+
+
+const pogingen = [
+
+{ q: [schoonStraat, row.postcode, row.dorp, row.land || 'Belgium'].filter(Boolean).join(', '), exact: true },
+
+{ q: [schoonStraat.replace(/\d+.*$/, '').trim(), row.postcode, row.dorp, row.land || 'Belgium'].filter(Boolean).join(', '), exact: true },
+
+{ q: [row.postcode, row.dorp, row.land || 'Belgium'].filter(Boolean).join(', '), exact: false },
+
+].filter((p) => p.q.trim() !== '');
+
+
+
+let gevondenResultaat = null;
+
+
+
+for (const poging of pogingen) {
+
+try {
+
+const res = await fetch(
+
+`https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(poging.q)}`
+
+);
+
+const json = await res.json();
+
+if (json && json.length > 0) {
+
+gevondenResultaat = {
+
+lat: parseFloat(json[0].lat),
+
+lon: parseFloat(json[0].lon),
+
+isExact: poging.exact && Boolean(schoonStraat),
+
+};
+
+break; // Stop zodra een poging raak is
+
+}
+
+} catch {
+
+// Ga door naar de volgende poging
+
+}
+
+// Kleine pauze tussen pogingen om OpenStreetMap niet te overbelasten
+
+await new Promise((resolve) => setTimeout(resolve, 1100));
+
+}
+
+
+
+if (gevondenResultaat) {
+
+const { error } = await supabase
+
+.from('waypoints_test_import')
+
+.update({
+
+latitude: gevondenResultaat.lat,
+
+longitude: gevondenResultaat.lon,
+
+is_exact: gevondenResultaat.isExact,
+
+})
+
+.eq('id', row.id);
+
+
+
+if (!error) {
+
+found++;
+
+setRijen((prev) =>
+
+prev.map((r) =>
+
+r.id === row.id
+
+? { ...r, latitude: gevondenResultaat.lat, longitude: gevondenResultaat.lon, is_exact: gevondenResultaat.isExact }
+
+: r
+
+)
+
+);
+
+} else {
+
+failed++;
+
+}
+
+} else {
+
+failed++;
+
+}
 
       setGeoProgress({ done: i + 1, total: targets.length, found, failed });
       await new Promise((resolve) => setTimeout(resolve, 1100));
