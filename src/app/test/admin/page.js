@@ -1,51 +1,118 @@
 'use client';
 
-import { useEffect, useState, useCallback, useMemo } from 'react';
+import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { supabase } from '../../supabase';
+
+function normaliseerTekst(str) {
+  if (!str) return '';
+  return str.toString().toLowerCase().trim().replace(/\s+/g, ' ');
+}
+
+function normaliseerWebsite(url) {
+  if (!url) return '';
+  return url
+    .toString()
+    .toLowerCase()
+    .trim()
+    .replace(/^https?:\/\//, '')
+    .replace(/^www\./, '')
+    .replace(/\/+$/, '');
+}
+
+function combineerWaarden(valA, valB) {
+  const a = (valA || '').toString().trim();
+  const b = (valB || '').toString().trim();
+  if (!a) return b;
+  if (!b) return a;
+  if (a.toLowerCase() === b.toLowerCase()) return a;
+
+  const delen = new Set(
+    [...a.split(/[,|;]/), ...b.split(/[,|;]/)]
+      .map((s) => s.trim())
+      .filter(Boolean)
+  );
+  return Array.from(delen).join(', ');
+}
+
+const VELDEN = [
+  { key: 'naam', label: 'Naam' },
+  { key: 'straat_nummer', label: 'Straat + nr' },
+  { key: 'postcode', label: 'Postcode' },
+  { key: 'dorp', label: 'Dorp / Stad' },
+  { key: 'land', label: 'Land' },
+  { key: 'telefoon', label: 'Telefoon' },
+  { key: 'email', label: 'E-mailadres' },
+  { key: 'website', label: 'Website' },
+  { key: 'beroep', label: 'Beroep / Domeinen' },
+];
 
 export default function TestAdminPage() {
   const [session, setSession] = useState(null);
-  const [authLoading, setAuthLoading] = useState(true);
+  const [authLaden, setAuthLaden] = useState(true);
   const [loginEmail, setLoginEmail] = useState('');
-  const [loginPassword, setLoginPassword] = useState('');
-  const [loginError, setLoginError] = useState('');
+  const [loginWachtwoord, setLoginWachtwoord] = useState('');
+  const [loginFout, setLoginFout] = useState(null);
+  const [loginBezig, setLoginBezig] = useState(false);
 
-  const [rows, setRows] = useState([]);
-  const [loading, setLoading] = useState(false);
-  const [message, setMessage] = useState('');
-  const [activeTab, setActiveTab] = useState('dubbels'); // 'dubbels' | 'alle' | 'geocoden'
+  const [rijen, setRijen] = useState([]);
+  const [genegeerd, setGenegeerd] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [melding, setMelding] = useState(null);
+  const [activeTab, setActiveTab] = useState('dubbels'); // 'dubbels' | 'geocoden' | 'alle'
   const [filterText, setFilterText] = useState('');
 
-  // Geocoding status
+  // Deduplicatie state
+  const [actiefPaar, setActiefPaar] = useState(null);
+  const [keuzes, setKeuzes] = useState({});
+  const [bezig, setBezig] = useState(false);
+
+  // Geocoding state
   const [isGeocoding, setIsGeocoding] = useState(false);
   const [geoProgress, setGeoProgress] = useState({ done: 0, total: 0, found: 0, failed: 0 });
-  const [stopGeo, setStopGeo] = useState(false);
+  const stopGeoRef = useRef(false);
 
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session } }) => {
       setSession(session);
-      setAuthLoading(false);
+      setAuthLaden(false);
     });
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
+
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
       setSession(session);
     });
+
     return () => subscription.unsubscribe();
   }, []);
 
   const handleLogin = async (e) => {
     e.preventDefault();
-    setLoginError('');
+    setLoginFout(null);
+    setLoginBezig(true);
+
     const { error } = await supabase.auth.signInWithPassword({
-      email: loginEmail,
-      password: loginPassword,
+      email: loginEmail.trim(),
+      password: loginWachtwoord,
     });
-    if (error) setLoginError('Ongeldig e-mailadres of wachtwoord.');
+
+    if (error) {
+      setLoginFout('Ongeldig e-mailadres of wachtwoord.');
+    }
+    setLoginBezig(false);
   };
 
-  const fetchAll = useCallback(async () => {
+  const handleLogout = async () => {
+    await supabase.auth.signOut();
+    setRijen([]);
+    setGenegeerd([]);
+    setActiefPaar(null);
+  };
+
+  // Haalt ALLE rijen op in blokken van 1.000 (omzeilt de Supabase limiet)
+  const laadGegevens = useCallback(async () => {
+    if (!session) return;
     setLoading(true);
+    setMelding(null);
+
     let allRows = [];
     let from = 0;
     const step = 1000;
@@ -54,26 +121,187 @@ export default function TestAdminPage() {
       const { data, error } = await supabase
         .from('waypoints_test_import')
         .select('*')
+        .order('id', { ascending: true })
         .range(from, from + step - 1);
 
       if (error) {
-        setMessage(`Fout bij ophalen: ${error.message}`);
+        setMelding({ type: 'fout', tekst: `Fout bij laden: ${error.message}` });
         setLoading(false);
         return;
       }
+
       if (!data || data.length === 0) break;
       allRows = allRows.concat(data);
       if (data.length < step) break;
       from += step;
     }
 
-    setRows(allRows);
+    setRijen(allRows);
+
+    const resGenegeerd = await supabase
+      .from('genegeerde_dubbelen')
+      .select('id_1, id_2');
+
+    if (!resGenegeerd.error && resGenegeerd.data) {
+      setGenegeerd(resGenegeerd.data);
+    }
+
     setLoading(false);
-  }, []);
+  }, [session]);
 
   useEffect(() => {
-    if (session) fetchAll();
-  }, [session, fetchAll]);
+    if (session) {
+      laadGegevens();
+    }
+  }, [session, laadGegevens]);
+
+  // Zoek automatisch naar mogelijke dubbele paren
+  const dubbeleParen = useMemo(() => {
+    const genegeerdeSet = new Set(
+      genegeerd.map((g) => {
+        const [a, b] = [g.id_1, g.id_2].sort((x, y) => x - y);
+        return `${a}_${b}`;
+      })
+    );
+
+    const gevonden = new Map();
+
+    const voegPaarToe = (a, b, reden) => {
+      const [minId, maxId] = a.id < b.id ? [a.id, b.id] : [b.id, a.id];
+      const key = `${minId}_${maxId}`;
+      if (genegeerdeSet.has(key)) return;
+
+      if (!gevonden.has(key)) {
+        const itemA = a.id < b.id ? a : b;
+        const itemB = a.id < b.id ? b : a;
+        gevonden.set(key, { key, a: itemA, b: itemB, redenen: [reden] });
+      } else {
+        const bestaand = gevonden.get(key);
+        if (!bestaand.redenen.includes(reden)) {
+          bestaand.redenen.push(reden);
+        }
+      }
+    };
+
+    const perEmail = {};
+    const perWebsite = {};
+    const perNaam = {};
+
+    for (const r of rijen) {
+      const email = normaliseerTekst(r.email);
+      if (email) {
+        if (!perEmail[email]) perEmail[email] = [];
+        perEmail[email].push(r);
+      }
+      const web = normaliseerWebsite(r.website);
+      if (web) {
+        if (!perWebsite[web]) perWebsite[web] = [];
+        perWebsite[web].push(r);
+      }
+      const naam = normaliseerTekst(r.naam);
+      if (naam) {
+        if (!perNaam[naam]) perNaam[naam] = [];
+        perNaam[naam].push(r);
+      }
+    }
+
+    const verwerkGroepen = (groepen, reden) => {
+      Object.values(groepen).forEach((lijst) => {
+        if (lijst.length < 2) return;
+        for (let i = 0; i < lijst.length; i++) {
+          for (let j = i + 1; j < lijst.length; j++) {
+            voegPaarToe(lijst[i], lijst[j], reden);
+          }
+        }
+      });
+    };
+
+    verwerkGroepen(perEmail, 'Zelfde e-mailadres');
+    verwerkGroepen(perWebsite, 'Zelfde website');
+    verwerkGroepen(perNaam, 'Identieke naam');
+
+    return Array.from(gevonden.values());
+  }, [rijen, genegeerd]);
+
+  const missingCoordsRows = useMemo(
+    () => rijen.filter((r) => r.latitude === null || r.longitude === null || r.latitude === '' || r.longitude === ''),
+    [rijen]
+  );
+
+  const openSamenvoegen = (paar) => {
+    const initieleKeuzes = {};
+    VELDEN.forEach(({ key }) => {
+      if (key === 'beroep') {
+        initieleKeuzes[key] = 'samenvoegen';
+      } else if (!paar.a[key] && paar.b[key]) {
+        initieleKeuzes[key] = 'b';
+      } else {
+        initieleKeuzes[key] = 'a';
+      }
+    });
+    setKeuzes(initieleKeuzes);
+    setActiefPaar(paar);
+    setMelding(null);
+  };
+
+  const negeerPaar = async (paar) => {
+    setBezig(true);
+    const { error } = await supabase
+      .from('genegeerde_dubbelen')
+      .insert([{ id_1: paar.a.id, id_2: paar.b.id }]);
+
+    if (error) {
+      setMelding({ type: 'fout', tekst: `Kon niet opslaan: ${error.message}` });
+    } else {
+      setGenegeerd((prev) => [...prev, { id_1: paar.a.id, id_2: paar.b.id }]);
+      setMelding({ type: 'succes', tekst: `"${paar.a.naam}" en "${paar.b.naam}" gemarkeerd als geen dubbele.` });
+    }
+    setBezig(false);
+  };
+
+  const voegSamen = async () => {
+    if (!actiefPaar) return;
+    setBezig(true);
+
+    const nieuwRecord = {};
+    VELDEN.forEach(({ key }) => {
+      const keuze = keuzes[key];
+      if (keuze === 'a') nieuwRecord[key] = actiefPaar.a[key] || null;
+      else if (keuze === 'b') nieuwRecord[key] = actiefPaar.b[key] || null;
+      else nieuwRecord[key] = combineerWaarden(actiefPaar.a[key], actiefPaar.b[key]) || null;
+    });
+
+    const { error: errUpdate } = await supabase
+      .from('waypoints_test_import')
+      .update(nieuwRecord)
+      .eq('id', actiefPaar.a.id);
+
+    if (errUpdate) {
+      setMelding({ type: 'fout', tekst: `Fout bij bijwerken: ${errUpdate.message}` });
+      setBezig(false);
+      return;
+    }
+
+    const { error: errDelete } = await supabase
+      .from('waypoints_test_import')
+      .delete()
+      .eq('id', actiefPaar.b.id);
+
+    if (errDelete) {
+      setMelding({ type: 'fout', tekst: `Bijgewerkt, maar fout bij verwijderen duplicaat: ${errDelete.message}` });
+      setBezig(false);
+      return;
+    }
+
+    setRijen((prev) =>
+      prev
+        .filter((r) => r.id !== actiefPaar.b.id)
+        .map((r) => (r.id === actiefPaar.a.id ? { ...r, ...nieuwRecord } : r))
+    );
+    setMelding({ type: 'succes', tekst: `Samengevoegd tot één record: "${nieuwRecord.naam}".` });
+    setActiefPaar(null);
+    setBezig(false);
+  };
 
   const handleDelete = async (id, naam) => {
     if (!confirm(`Weet je zeker dat je "${naam}" (ID: ${id}) wilt verwijderen?`)) return;
@@ -83,10 +311,10 @@ export default function TestAdminPage() {
       .eq('id', id);
 
     if (error) {
-      setMessage(`Verwijderen mislukt: ${error.message}`);
+      setMelding({ type: 'fout', tekst: `Verwijderen mislukt: ${error.message}` });
     } else {
-      setRows((prev) => prev.filter((r) => r.id !== id));
-      setMessage(`"${naam}" verwijderd.`);
+      setRijen((prev) => prev.filter((r) => r.id !== id));
+      setMelding({ type: 'succes', tekst: `"${naam}" verwijderd.` });
     }
   };
 
@@ -97,32 +325,13 @@ export default function TestAdminPage() {
       .eq('id', id);
 
     if (error) {
-      setMessage(`Status aanpassen mislukt: ${error.message}`);
+      setMelding({ type: 'fout', tekst: `Status aanpassen mislukt: ${error.message}` });
     } else {
-      setRows((prev) =>
+      setRijen((prev) =>
         prev.map((r) => (r.id === id ? { ...r, status: newStatus } : r))
       );
     }
   };
-
-  // Groepeer dubbele rijen op genormaliseerde naam
-  const duplicateGroups = useMemo(() => {
-    const map = {};
-    rows.forEach((row) => {
-      const key = (row.naam || '').trim().toLowerCase();
-      if (!key) return;
-      if (!map[key]) map[key] = [];
-      map[key].push(row);
-    });
-    return Object.entries(map)
-      .filter(([, group]) => group.length > 1)
-      .sort((a, b) => a[0].localeCompare(b[0]));
-  }, [rows]);
-
-  const missingCoordsRows = useMemo(
-    () => rows.filter((r) => r.latitude === null || r.longitude === null),
-    [rows]
-  );
 
   // Batch geocoding via OpenStreetMap Nominatim (max 1 verzoek per ~1.1 sec)
   const startGeocoding = async (limit = 50) => {
@@ -130,14 +339,14 @@ export default function TestAdminPage() {
     if (targets.length === 0) return;
 
     setIsGeocoding(true);
-    setStopGeo(false);
+    stopGeoRef.current = false;
     setGeoProgress({ done: 0, total: targets.length, found: 0, failed: 0 });
 
     let found = 0;
     let failed = 0;
 
     for (let i = 0; i < targets.length; i++) {
-      if (stopGeo) break;
+      if (stopGeoRef.current) break;
       const row = targets[i];
       const parts = [row.straat_nummer, row.postcode, row.dorp, row.land || 'Belgium'].filter(Boolean);
       const query = parts.join(', ');
@@ -160,7 +369,7 @@ export default function TestAdminPage() {
 
           if (!error) {
             found++;
-            setRows((prev) =>
+            setRijen((prev) =>
               prev.map((r) =>
                 r.id === row.id ? { ...r, latitude: lat, longitude: lon, is_exact: isExact } : r
               )
@@ -176,51 +385,68 @@ export default function TestAdminPage() {
       }
 
       setGeoProgress({ done: i + 1, total: targets.length, found, failed });
-      // Respecteer de rate limit van Nominatim (1 request/sec)
       await new Promise((resolve) => setTimeout(resolve, 1100));
     }
 
     setIsGeocoding(false);
   };
 
-  if (authLoading) {
+  if (authLaden) {
     return (
-      <main className="min-h-screen flex items-center justify-center bg-slate-50 text-slate-600">
-        Toegang controleren...
+      <main className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
+        <p className="text-slate-500 text-sm">Toegang controleren...</p>
       </main>
     );
   }
 
   if (!session) {
     return (
-      <main className="min-h-screen flex items-center justify-center p-4 bg-slate-50">
-        <div className="w-full max-w-sm bg-white p-6 rounded-lg shadow border border-slate-200">
-          <h1 className="text-xl font-bold text-slate-900 mb-3">
-            Beheer Testdatabase
-          </h1>
+      <main className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
+        <div className="w-full max-w-sm bg-white p-6 rounded-lg border border-slate-200 shadow-sm">
+          <h1 className="text-xl font-bold text-slate-900 mb-1">Admin Login (Test)</h1>
+          <p className="text-sm text-slate-600 mb-5">
+            Log in met je beheerdersaccount om de gegevens te beheren.
+          </p>
+
+          {loginFout && (
+            <div className="mb-4 p-2.5 rounded text-sm bg-rose-50 text-rose-800 border border-rose-200">
+              {loginFout}
+            </div>
+          )}
+
           <form onSubmit={handleLogin} className="flex flex-col gap-3">
-            <input
-              type="email"
-              required
-              placeholder="E-mail"
-              value={loginEmail}
-              onChange={(e) => setLoginEmail(e.target.value)}
-              className="w-full p-2 text-sm border border-slate-300 rounded"
-            />
-            <input
-              type="password"
-              required
-              placeholder="Wachtwoord"
-              value={loginPassword}
-              onChange={(e) => setLoginPassword(e.target.value)}
-              className="w-full p-2 text-sm border border-slate-300 rounded"
-            />
-            {loginError && <p className="text-sm text-red-600">{loginError}</p>}
+            <div>
+              <label className="block text-xs font-semibold uppercase text-slate-600 mb-1">
+                E-mailadres
+              </label>
+              <input
+                type="email"
+                required
+                value={loginEmail}
+                onChange={(e) => setLoginEmail(e.target.value)}
+                className="w-full p-2.5 text-sm border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold uppercase text-slate-600 mb-1">
+                Wachtwoord
+              </label>
+              <input
+                type="password"
+                required
+                value={loginWachtwoord}
+                onChange={(e) => setLoginWachtwoord(e.target.value)}
+                className="w-full p-2.5 text-sm border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              />
+            </div>
+
             <button
               type="submit"
-              className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-semibold py-2 rounded"
+              disabled={loginBezig}
+              className="mt-2 w-full py-2.5 text-sm font-semibold bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-400 text-white rounded transition-colors"
             >
-              Inloggen
+              {loginBezig ? 'Inloggen...' : 'Inloggen'}
             </button>
           </form>
         </div>
@@ -228,7 +454,7 @@ export default function TestAdminPage() {
     );
   }
 
-  const filteredAll = rows.filter((r) => {
+  const filteredAll = rijen.filter((r) => {
     if (!filterText) return true;
     const q = filterText.toLowerCase();
     return (
@@ -240,50 +466,71 @@ export default function TestAdminPage() {
   });
 
   return (
-    <main className="min-h-screen p-4 md:p-8 bg-slate-50 text-slate-800">
+    <main className="min-h-screen bg-slate-50 p-4 md:p-8 text-slate-800">
       <div className="max-w-6xl mx-auto">
         <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
           <div>
             <h1 className="text-2xl font-bold text-slate-900">
-              Beheer waypoints_test_import
+              Admin Test: waypoints_test_import
             </h1>
             <p className="text-sm text-slate-600">
-              Totaal: <strong>{rows.length}</strong> rijen | Dubbele namen:{' '}
-              <strong>{duplicateGroups.length}</strong> groepen | Zonder coördinaten:{' '}
-              <strong>{missingCoordsRows.length}</strong>
+              Ingelogd als <strong>{session.user.email}</strong> · <strong>{rijen.length}</strong> rijen ·{' '}
+              <strong>{dubbeleParen.length}</strong> mogelijke dubbelen ·{' '}
+              <strong>{missingCoordsRows.length}</strong> zonder coördinaten
             </p>
           </div>
-          <a
-            href="/test"
-            className="text-sm px-3 py-1.5 rounded border border-slate-300 bg-white hover:bg-slate-100 font-medium"
-          >
-            ← Terug naar testkaart
-          </a>
+          <div className="flex flex-wrap gap-2">
+            <a
+              href="/test"
+              className="px-3 py-2 text-sm font-medium bg-white border border-slate-300 rounded hover:bg-slate-100"
+            >
+              ← Testkaart
+            </a>
+            <button
+              onClick={laadGegevens}
+              className="px-4 py-2 text-sm font-medium bg-white border border-slate-300 rounded hover:bg-slate-100"
+            >
+              ↻ Ververs
+            </button>
+            <button
+              onClick={handleLogout}
+              className="px-4 py-2 text-sm font-medium bg-rose-50 text-rose-700 border border-rose-200 rounded hover:bg-rose-100"
+            >
+              Uitloggen
+            </button>
+          </div>
         </div>
 
-        {message && (
-          <div className="mb-4 p-3 rounded bg-emerald-50 border border-emerald-200 text-emerald-900 text-sm">
-            {message}
+        {melding && (
+          <div
+            className={`mb-4 p-3 rounded text-sm font-medium border ${
+              melding.type === 'succes'
+                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                : 'bg-rose-50 text-rose-800 border-rose-200'
+            }`}
+          >
+            {melding.tekst}
           </div>
         )}
 
-        <div className="flex gap-2 mb-6 border-b border-slate-200 pb-2">
+        {/* Tabbladen */}
+        <div className="flex flex-wrap gap-2 mb-6 border-b border-slate-200 pb-2">
           <button
             onClick={() => setActiveTab('dubbels')}
             className={`px-4 py-2 rounded text-sm font-semibold ${
               activeTab === 'dubbels'
                 ? 'bg-emerald-600 text-white'
-                : 'bg-white border border-slate-300 text-slate-700'
+                : 'bg-white border border-slate-300 text-slate-700 hover:bg-slate-100'
             }`}
           >
-            Dubbels ({duplicateGroups.length})
+            Mogelijke dubbelen ({dubbeleParen.length})
           </button>
           <button
             onClick={() => setActiveTab('geocoden')}
             className={`px-4 py-2 rounded text-sm font-semibold ${
               activeTab === 'geocoden'
                 ? 'bg-emerald-600 text-white'
-                : 'bg-white border border-slate-300 text-slate-700'
+                : 'bg-white border border-slate-300 text-slate-700 hover:bg-slate-100'
             }`}
           >
             Coördinaten ophalen ({missingCoordsRows.length})
@@ -293,59 +540,174 @@ export default function TestAdminPage() {
             className={`px-4 py-2 rounded text-sm font-semibold ${
               activeTab === 'alle'
                 ? 'bg-emerald-600 text-white'
-                : 'bg-white border border-slate-300 text-slate-700'
+                : 'bg-white border border-slate-300 text-slate-700 hover:bg-slate-100'
             }`}
           >
-            Alle rijen ({rows.length})
+            Alle rijen ({rijen.length})
           </button>
         </div>
 
         {loading ? (
           <p className="text-slate-500">Gegevens laden...</p>
         ) : activeTab === 'dubbels' ? (
-          <div className="space-y-4">
-            {duplicateGroups.length === 0 ? (
-              <p className="p-4 bg-white rounded border border-slate-200 text-slate-600">
-                Geen exacte dubbele namen gevonden.
-              </p>
-            ) : (
-              duplicateGroups.map(([key, group]) => (
-                <div
-                  key={key}
-                  className="bg-white rounded-lg border border-amber-200 shadow-sm p-4"
-                >
-                  <h2 className="font-bold text-slate-900 mb-3">
-                    {group[0].naam} ({group.length}x)
+          <>
+            {/* Modal / Scherm om per veld te kiezen */}
+            {actiefPaar && (
+              <div className="mb-8 bg-white border-2 border-emerald-500 rounded-lg shadow-md p-5">
+                <div className="flex items-center justify-between mb-4">
+                  <h2 className="text-lg font-bold text-slate-900">
+                    Samenvoegen: kies per veld wat je wilt behouden
                   </h2>
-                  <div className="space-y-2">
-                    {group.map((r) => (
-                      <div
-                        key={r.id}
-                        className="flex flex-wrap items-center justify-between gap-2 p-2 rounded bg-slate-50 border border-slate-200 text-sm"
-                      >
-                        <div>
-                          <span className="font-mono text-xs text-slate-500 mr-2">
-                            #{r.id}
+                  <button
+                    onClick={() => setActiefPaar(null)}
+                    className="text-sm text-slate-500 hover:text-slate-800"
+                  >
+                    Annuleren ✕
+                  </button>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-sm border-collapse">
+                    <thead>
+                      <tr className="bg-slate-100 text-left">
+                        <th className="p-2 border border-slate-200 w-36">Veld</th>
+                        <th className="p-2 border border-slate-200">Links (#{actiefPaar.a.id})</th>
+                        <th className="p-2 border border-slate-200">Rechts (#{actiefPaar.b.id})</th>
+                        <th className="p-2 border border-slate-200">Samenvoegen</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {VELDEN.map(({ key, label }) => (
+                        <tr key={key} className="hover:bg-slate-50">
+                          <td className="p-2 border border-slate-200 font-semibold text-slate-700">{label}</td>
+                          <td className="p-2 border border-slate-200">
+                            <label className="flex items-start gap-2 cursor-pointer">
+                              <input
+                                type="radio"
+                                name={`keuze-${key}`}
+                                checked={keuzes[key] === 'a'}
+                                onChange={() => setKeuzes((p) => ({ ...p, [key]: 'a' }))}
+                              />
+                              <span>{actiefPaar.a[key] || <em className="text-slate-400">(leeg)</em>}</span>
+                            </label>
+                          </td>
+                          <td className="p-2 border border-slate-200">
+                            <label className="flex items-start gap-2 cursor-pointer">
+                              <input
+                                type="radio"
+                                name={`keuze-${key}`}
+                                checked={keuzes[key] === 'b'}
+                                onChange={() => setKeuzes((p) => ({ ...p, [key]: 'b' }))}
+                              />
+                              <span>{actiefPaar.b[key] || <em className="text-slate-400">(leeg)</em>}</span>
+                            </label>
+                          </td>
+                          <td className="p-2 border border-slate-200">
+                            <label className="flex items-start gap-2 cursor-pointer">
+                              <input
+                                type="radio"
+                                name={`keuze-${key}`}
+                                checked={keuzes[key] === 'samenvoegen'}
+                                onChange={() => setKeuzes((p) => ({ ...p, [key]: 'samenvoegen' }))}
+                              />
+                              <span className="text-emerald-800">
+                                {combineerWaarden(actiefPaar.a[key], actiefPaar.b[key]) || (
+                                  <em className="text-slate-400">(leeg)</em>
+                                )}
+                              </span>
+                            </label>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                <div className="flex justify-end gap-3 mt-4">
+                  <button
+                    onClick={() => setActiefPaar(null)}
+                    className="px-4 py-2 text-sm border border-slate-300 rounded hover:bg-slate-100"
+                  >
+                    Annuleren
+                  </button>
+                  <button
+                    onClick={voegSamen}
+                    disabled={bezig}
+                    className="px-5 py-2 text-sm font-semibold bg-emerald-600 hover:bg-emerald-700 text-white rounded disabled:bg-slate-400"
+                  >
+                    {bezig ? 'Bezig...' : 'Definitief samenvoegen'}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Lijst van mogelijke dubbele paren */}
+            {dubbeleParen.length === 0 ? (
+              <div className="p-6 bg-white rounded border border-slate-200 text-emerald-700 font-medium">
+                Geen mogelijke dubbele vermeldingen meer gevonden!
+              </div>
+            ) : (
+              <div className="flex flex-col gap-4">
+                {dubbeleParen.slice(0, 50).map((paar) => (
+                  <div key={paar.key} className="bg-white rounded-lg border border-slate-200 shadow-sm p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                      <div className="flex flex-wrap gap-1.5">
+                        {paar.redenen.map((r, i) => (
+                          <span
+                            key={i}
+                            className="text-xs font-semibold bg-amber-100 text-amber-900 px-2 py-0.5 rounded border border-amber-200"
+                          >
+                            {r}
                           </span>
-                          <span>
-                            {[r.straat_nummer, r.postcode, r.dorp].filter(Boolean).join(', ') || 'Geen adres'}
-                          </span>
-                          {r.email && <span className="text-slate-500 ml-2">({r.email})</span>}
-                          {r.beroep && <span className="ml-2 text-xs bg-emerald-50 text-emerald-800 px-1.5 py-0.5 rounded">{r.beroep}</span>}
-                        </div>
+                        ))}
+                      </div>
+                      <div className="flex gap-2">
                         <button
-                          onClick={() => handleDelete(r.id, r.naam)}
-                          className="text-xs px-2.5 py-1 rounded bg-red-600 hover:bg-red-700 text-white font-semibold"
+                          onClick={() => negeerPaar(paar)}
+                          disabled={bezig}
+                          className="px-3 py-1.5 text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 rounded border border-slate-300"
                         >
-                          Verwijder
+                          Geen dubbele (apart behouden)
+                        </button>
+                        <button
+                          onClick={() => openSamenvoegen(paar)}
+                          disabled={bezig}
+                          className="px-3 py-1.5 text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white rounded"
+                        >
+                          Dit is dubbel → Samenvoegen
                         </button>
                       </div>
-                    ))}
+                    </div>
+
+                    <div className="grid md:grid-cols-2 gap-4 text-sm">
+                      <div className="bg-slate-50 p-3 rounded border border-slate-100">
+                        <div className="font-bold text-slate-900">{paar.a.naam}</div>
+                        <div className="text-xs text-slate-500 mb-1">ID #{paar.a.id}</div>
+                        <div>{paar.a.straat_nummer} {paar.a.postcode} {paar.a.dorp}</div>
+                        <div>{paar.a.email}</div>
+                        <div>{paar.a.website}</div>
+                        <div className="text-emerald-700 font-medium mt-1">{paar.a.beroep}</div>
+                      </div>
+
+                      <div className="bg-slate-50 p-3 rounded border border-slate-100">
+                        <div className="font-bold text-slate-900">{paar.b.naam}</div>
+                        <div className="text-xs text-slate-500 mb-1">ID #{paar.b.id}</div>
+                        <div>{paar.b.straat_nummer} {paar.b.postcode} {paar.b.dorp}</div>
+                        <div>{paar.b.email}</div>
+                        <div>{paar.b.website}</div>
+                        <div className="text-emerald-700 font-medium mt-1">{paar.b.beroep}</div>
+                      </div>
+                    </div>
                   </div>
-                </div>
-              ))
+                ))}
+                {dubbeleParen.length > 50 && (
+                  <p className="text-xs text-slate-500 text-center">
+                    Eerste 50 van {dubbeleParen.length} mogelijke paren getoond. Zodra je er verwerkt, verschijnen de volgende automatisch.
+                  </p>
+                )}
+              </div>
             )}
-          </div>
+          </>
         ) : activeTab === 'geocoden' ? (
           <div className="bg-white rounded-lg border border-slate-200 p-6 shadow-sm">
             <h2 className="text-lg font-bold text-slate-900 mb-2">
@@ -372,7 +734,7 @@ export default function TestAdminPage() {
               </button>
               {isGeocoding && (
                 <button
-                  onClick={() => setStopGeo(true)}
+                  onClick={() => { stopGeoRef.current = true; }}
                   className="px-4 py-2 rounded bg-red-600 hover:bg-red-700 text-white font-semibold text-sm"
                 >
                   Stoppen
@@ -381,8 +743,8 @@ export default function TestAdminPage() {
             </div>
             {(isGeocoding || geoProgress.total > 0) && (
               <div className="p-3 rounded bg-slate-50 border border-slate-200 text-sm">
-                Voortgang: <strong>{geoProgress.done} / {geoProgress.total}</strong> |
-                Gevonden: <strong className="text-emerald-700">{geoProgress.found}</strong> |
+                Voortgang: <strong>{geoProgress.done} / {geoProgress.total}</strong> |{' '}
+                Gevonden: <strong className="text-emerald-700">{geoProgress.found}</strong> |{' '}
                 Niet gevonden: <strong className="text-amber-700">{geoProgress.failed}</strong>
               </div>
             )}
@@ -407,7 +769,7 @@ export default function TestAdminPage() {
                     <span className="text-slate-500 ml-2">
                       {[r.postcode, r.dorp].filter(Boolean).join(' ')}
                     </span>
-                    {r.latitude !== null && (
+                    {r.latitude !== null && r.latitude !== '' && (
                       <span className="ml-2 text-xs text-emerald-700">✓ op kaart</span>
                     )}
                   </div>
