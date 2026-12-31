@@ -243,10 +243,9 @@ export default function TestWaypointsPage() {
       selectBeroep === 'Alles' ||
       (item.beroep &&
         String(item.beroep)
-          .split(/[,;|]/)
-          .map((d) => d.trim().toLowerCase())
-          .includes(selectBeroep.toLowerCase()));
-
+          .toLowerCase()
+          .includes(selectBeroep.trim().toLowerCase()));
+    
     return matchZoekterm && matchType && matchBeroep;
   });
 
