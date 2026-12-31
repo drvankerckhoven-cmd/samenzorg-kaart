@@ -31,6 +31,8 @@ export default function TestWaypointsPage() {
   const [zoekterm, setZoekterm] = useState('');
   const [selectType, setSelectType] = useState('Alles');
   const [selectBeroep, setSelectBeroep] = useState('Alles');
+  const [domeinZoek, setDomeinZoek] = useState('');
+  const [domeinOpen, setDomeinOpen] = useState(false);
 
   const t = translations[currentLang] || translations.nl;
 
@@ -206,9 +208,21 @@ export default function TestWaypointsPage() {
     new Set(waypoints.map((w) => w.type).filter(Boolean))
   ).sort((a, b) => a.localeCompare(b, currentLang));
 
-  const uniekeBeroepen = Array.from(
-    new Set(waypoints.map((w) => w.beroep).filter(Boolean))
-  ).sort((a, b) => a.localeCompare(b, currentLang));
+ const uniekeBeroepen = Array.from(
+    new Set(
+      waypoints.flatMap((w) => {
+        if (!w.beroep) return [];
+        return String(w.beroep)
+          .split(/[,;|]/)
+          .map((d) => d.trim())
+          .filter(Boolean);
+      })
+    )
+  ).sort((a, b) => a.localeCompare(b, currentLang, { sensitivity: 'base' }));
+
+  const suggestiesDomein = uniekeBeroepen.filter((b) =>
+    b.toLowerCase().includes(domeinZoek.toLowerCase())
+  );
 
   const gefilterdeWaypoints = waypoints.filter((item) => {
     const zoek = zoekterm.toLowerCase();
@@ -225,7 +239,13 @@ export default function TestWaypointsPage() {
       (item.website && item.website.toLowerCase().includes(zoek));
 
     const matchType = selectType === 'Alles' || item.type === selectType;
-    const matchBeroep = selectBeroep === 'Alles' || item.beroep === selectBeroep;
+    const matchBeroep =
+      selectBeroep === 'Alles' ||
+      (item.beroep &&
+        String(item.beroep)
+          .split(/[,;|]/)
+          .map((d) => d.trim().toLowerCase())
+          .includes(selectBeroep.toLowerCase()));
 
     return matchZoekterm && matchType && matchBeroep;
   });
@@ -307,23 +327,77 @@ export default function TestWaypointsPage() {
             </select>
           </div>
 
-          <div>
+         <div className="relative">
             <label className="block text-xs font-semibold uppercase text-slate-500 mb-1">
               Beroep / Discipline
             </label>
-            <select
-              value={selectBeroep}
-              onChange={(e) => setSelectBeroep(e.target.value)}
-              className="w-full p-2 text-sm border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-emerald-500 bg-white"
-            >
-              <option value="Alles">{t.search.all}</option>
-              {uniekeBeroepen.map((b) => (
-                <option key={b} value={b}>
-                  {b}
-                </option>
-              ))}
-            </select>
-          </div>
+            <div className="relative">
+              <input
+                type="text"
+                placeholder="Typ om te zoeken (of kies)..."
+                value={selectBeroep === 'Alles' ? domeinZoek : selectBeroep}
+                onFocus={() => setDomeinOpen(true)}
+                onBlur={() => setTimeout(() => setDomeinOpen(false), 180)}
+                onChange={(e) => {
+                  setSelectBeroep('Alles');
+                  setDomeinZoek(e.target.value);
+                  setDomeinOpen(true);
+                }}
+                className="w-full p-2 pr-8 text-sm border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-emerald-500 bg-white"
+              />
+              {(selectBeroep !== 'Alles' || domeinZoek) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectBeroep('Alles');
+                    setDomeinZoek('');
+                  }}
+                  className="absolute right-2 top-1.5 text-slate-400 hover:text-slate-700 font-bold"
+                  title="Wis filter"
+                >
+                  ×
+                </button>
+              )}
+            </div>
+
+            {domeinOpen && (
+              <ul className="absolute z-30 mt-1 max-h-60 w-full overflow-y-auto rounded border border-slate-200 bg-white shadow-lg text-sm">
+                <li
+                  onMouseDown={() => {
+                    setSelectBeroep('Alles');
+                    setDomeinZoek('');
+                    setDomeinOpen(false);
+                  }}
+                  className="cursor-pointer px-3 py-2 hover:bg-emerald-50 font-semibold text-slate-700 border-b border-slate-100"
+                >
+                  {t.search.all}
+                </li>
+                {suggestiesDomein.length === 0 ? (
+                  <li className="px-3 py-2 text-slate-400 italic">
+                    Geen resultaten
+                  </li>
+                ) : (
+                  suggestiesDomein.map((b) => (
+                    <li
+                      key={b}
+                      onMouseDown={() => {
+                        setSelectBeroep(b);
+                        setDomeinZoek('');
+                        setDomeinOpen(false);
+                      }}
+                      className={`cursor-pointer px-3 py-2 hover:bg-emerald-50 ${
+                        selectBeroep === b
+                          ? 'bg-emerald-100 font-semibold text-emerald-900'
+                          : 'text-slate-700'
+                      }`}
+                    >
+                      {b}
+                    </li>
+                  ))
+                )}
+              </ul>
+            )}
+          </div> 
         </div>
 
         {fetchError && (
