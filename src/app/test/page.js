@@ -208,7 +208,7 @@ export default function TestWaypointsPage() {
     new Set(waypoints.map((w) => w.type).filter(Boolean))
   ).sort((a, b) => a.localeCompare(b, currentLang));
 
-const beroepenMap = new Map();
+const beroepenObj = {};
   waypoints.forEach((w) => {
     if (!w.beroep) return;
     String(w.beroep)
@@ -217,12 +217,15 @@ const beroepenMap = new Map();
       .filter(Boolean)
       .forEach((d) => {
         const key = d.toLowerCase();
-        // Bewaar bij voorkeur de variant met een hoofdletter, anders de eerste
-        if (!beroepenMap.has(key)) {
-          beroepenMap.set(key, d.charAt(0).toUpperCase() + d.slice(1));
+        if (!beroepenObj[key]) {
+          beroepenObj[key] = d.charAt(0).toUpperCase() + d.slice(1);
         }
       });
   });
+
+  const uniekeBeroepen = Object.values(beroepenObj).sort((a, b) =>
+    a.localeCompare(b, currentLang, { sensitivity: 'base' })
+  );
 
   const uniekeBeroepen = Array.from(beroepenMap.values()).sort((a, b) =>
     a.localeCompare(b, currentLang, { sensitivity: 'base' })
