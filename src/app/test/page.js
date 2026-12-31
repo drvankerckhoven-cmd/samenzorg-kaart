@@ -30,7 +30,14 @@ export default function TestWaypointsPage() {
 
   const [zoekterm, setZoekterm] = useState('');
   const [selectType, setSelectType] = useState('Alles');
-  const [selectBeroep, setSelectBeroep] = useState('Alles');
+  const [selectedBeroepen, setSelectedBeroepen] = useState([]);
+  const toggleBeroep = (beroep) => {
+    setSelectedBeroepen((prev) =>
+      prev.includes(beroep)
+        ? prev.filter((item) => item !== beroep)
+        : [...prev, beroep]
+    );
+  };
   const [domeinZoek, setDomeinZoek] = useState('');
   const [domeinOpen, setDomeinOpen] = useState(false);
 
@@ -247,11 +254,13 @@ const beroepenObj = {};
 
     const matchType = selectType === 'Alles' || item.type === selectType;
     const matchBeroep =
-      selectBeroep === 'Alles' ||
+      selectedBeroepen.length === 0 ||
       (item.beroep &&
-        String(item.beroep)
-          .toLowerCase()
-          .includes(selectBeroep.trim().toLowerCase()));
+        selectedBeroepen.some((gekozen) =>
+          String(item.beroep)
+            .toLowerCase()
+            .includes(gekozen.trim().toLowerCase())
+        ));
     
     return matchZoekterm && matchType && matchBeroep;
   });
@@ -333,77 +342,110 @@ const beroepenObj = {};
             </select>
           </div>
 
-         <div className="relative">
+        <div className="relative">
             <label className="block text-xs font-semibold uppercase text-slate-500 mb-1">
               Beroep / Discipline
             </label>
             <div className="relative">
               <input
                 type="text"
-                placeholder="Typ om te zoeken (of kies)..."
-                value={selectBeroep === 'Alles' ? domeinZoek : selectBeroep}
+                placeholder={
+                  selectedBeroepen.length > 0
+                    ? `${selectedBeroepen.length} geselecteerd — typ om bij te zoeken...`
+                    : 'Typ om te zoeken (of vink aan)...'
+                }
+                value={domeinZoek}
                 onFocus={() => setDomeinOpen(true)}
-                onBlur={() => setTimeout(() => setDomeinOpen(false), 180)}
+                onBlur={() => setTimeout(() => setDomeinOpen(false), 200)}
                 onChange={(e) => {
-                  setSelectBeroep('Alles');
                   setDomeinZoek(e.target.value);
                   setDomeinOpen(true);
                 }}
                 className="w-full p-2 pr-8 text-sm border border-slate-300 rounded focus:outline-none focus:ring-2 focus:ring-emerald-500 bg-white"
               />
-              {(selectBeroep !== 'Alles' || domeinZoek) && (
+              {(selectedBeroepen.length > 0 || domeinZoek) && (
                 <button
                   type="button"
                   onClick={() => {
-                    setSelectBeroep('Alles');
+                    setSelectedBeroepen([]);
                     setDomeinZoek('');
                   }}
                   className="absolute right-2 top-1.5 text-slate-400 hover:text-slate-700 font-bold"
-                  title="Wis filter"
+                  title="Wis alle filters"
                 >
                   ×
                 </button>
               )}
             </div>
 
+            {/* Geselecteerde tags onder het invoervak */}
+            {selectedBeroepen.length > 0 && (
+              <div className="flex flex-wrap gap-1.5 mt-2">
+                {selectedBeroepen.map((b) => (
+                  <span
+                    key={b}
+                    className="inline-flex items-center gap-1 text-xs bg-emerald-100 text-emerald-900 border border-emerald-200 px-2 py-0.5 rounded-full"
+                  >
+                    {b}
+                    <button
+                      type="button"
+                      onClick={() => toggleBeroep(b)}
+                      className="text-emerald-700 hover:text-emerald-950 font-bold"
+                      title={`Verwijder ${b}`}
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+
             {domeinOpen && (
               <ul className="absolute z-30 mt-1 max-h-60 w-full overflow-y-auto rounded border border-slate-200 bg-white shadow-lg text-sm">
                 <li
-                  onMouseDown={() => {
-                    setSelectBeroep('Alles');
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    setSelectedBeroepen([]);
                     setDomeinZoek('');
-                    setDomeinOpen(false);
                   }}
                   className="cursor-pointer px-3 py-2 hover:bg-emerald-50 font-semibold text-slate-700 border-b border-slate-100"
                 >
-                  {t.search.all}
+                  {t.search.all} (alles tonen)
                 </li>
                 {suggestiesDomein.length === 0 ? (
                   <li className="px-3 py-2 text-slate-400 italic">
                     Geen resultaten
                   </li>
                 ) : (
-                  suggestiesDomein.map((b) => (
-                    <li
-                      key={b}
-                      onMouseDown={() => {
-                        setSelectBeroep(b);
-                        setDomeinZoek('');
-                        setDomeinOpen(false);
-                      }}
-                      className={`cursor-pointer px-3 py-2 hover:bg-emerald-50 ${
-                        selectBeroep === b
-                          ? 'bg-emerald-100 font-semibold text-emerald-900'
-                          : 'text-slate-700'
-                      }`}
-                    >
-                      {b}
-                    </li>
-                  ))
+                  suggestiesDomein.map((b) => {
+                    const isChecked = selectedBeroepen.includes(b);
+                    return (
+                      <li
+                        key={b}
+                        onMouseDown={(e) => {
+                          e.preventDefault(); // Houdt het menu open zodat je rustig meerdere items kunt aanvinken
+                          toggleBeroep(b);
+                        }}
+                        className={`cursor-pointer px-3 py-2 flex items-center gap-2 hover:bg-emerald-50 ${
+                          isChecked
+                            ? 'bg-emerald-50 font-semibold text-emerald-900'
+                            : 'text-slate-700'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={isChecked}
+                          onChange={() => {}}
+                          className="accent-emerald-600 pointer-events-none"
+                        />
+                        <span>{b}</span>
+                      </li>
+                    );
+                  })
                 )}
               </ul>
             )}
-          </div> 
+          </div>
         </div>
 
         {fetchError && (
