@@ -60,7 +60,8 @@ export default function TestAdminPage() {
   const [melding, setMelding] = useState(null);
   const [activeTab, setActiveTab] = useState('dubbels'); // 'dubbels' | 'geocoden' | 'alle'
   const [filterText, setFilterText] = useState('');
-
+  const [onlyMissingCoords, setOnlyMissingCoords] = useState(false);
+  
   // Deduplicatie state
   const [actiefPaar, setActiefPaar] = useState(null);
   const [keuzes, setKeuzes] = useState({});
@@ -481,7 +482,15 @@ export default function TestAdminPage() {
   }
 
   const filteredAll = rijen.filter((r) => {
+    const mistCoords =
+      r.latitude === null ||
+      r.longitude === null ||
+      r.latitude === '' ||
+      r.longitude === '';
+
+    if (onlyMissingCoords && !mistCoords) return false;
     if (!filterText) return true;
+
     const q = filterText.toLowerCase();
     return (
       (r.naam || '').toLowerCase().includes(q) ||
@@ -776,16 +785,26 @@ export default function TestAdminPage() {
             )}
           </div>
         ) : (
-          <div>
-            <input
-              type="text"
-              placeholder="Filter op naam, dorp, e-mail, beroep..."
-              value={filterText}
-              onChange={(e) => setFilterText(e.target.value)}
-              className="w-full mb-4 p-2 text-sm border border-slate-300 rounded bg-white"
-            />
+         <div>
+            <div className="flex flex-wrap items-center gap-4 mb-4">
+              <input
+                type="text"
+                placeholder="Filter op naam, dorp, e-mail, beroep..."
+                value={filterText}
+                onChange={(e) => setFilterText(e.target.value)}
+                className="flex-1 min-w-[220px] p-2 text-sm border border-slate-300 rounded bg-white"
+              />
+              <label className="flex items-center gap-2 text-sm font-medium text-slate-700 cursor-pointer bg-white px-3 py-2 border border-slate-300 rounded">
+                <input
+                  type="checkbox"
+                  checked={onlyMissingCoords}
+                  onChange={(e) => setOnlyMissingCoords(e.target.checked)}
+                />
+                Alleen zonder coördinaten ({missingCoordsRows.length})
+              </label>
+            </div>
             <div className="space-y-2">
-              {filteredAll.slice(0, 200).map((r) => (
+              {filteredAll.map((r) => (
                 <div
                   key={r.id}
                   className="flex flex-wrap items-center justify-between gap-2 p-3 bg-white rounded border border-slate-200 text-sm"
@@ -793,7 +812,7 @@ export default function TestAdminPage() {
                   <div>
                     <strong className="text-slate-900">{r.naam}</strong>
                     <span className="text-slate-500 ml-2">
-                      {[r.postcode, r.dorp].filter(Boolean).join(' ')}
+                      {[r.straat_nummer, r.postcode, r.dorp].filter(Boolean).join(', ')}
                     </span>
                     {r.latitude !== null && r.latitude !== '' && (
                       <span className="ml-2 text-xs text-emerald-700">✓ op kaart</span>
@@ -818,11 +837,6 @@ export default function TestAdminPage() {
                   </div>
                 </div>
               ))}
-              {filteredAll.length > 200 && (
-                <p className="text-xs text-slate-500 pt-2">
-                  Eerste 200 van {filteredAll.length} resultaten getoond. Gebruik de filter om te verfijnen.
-                </p>
-              )}
             </div>
           </div>
         )}
