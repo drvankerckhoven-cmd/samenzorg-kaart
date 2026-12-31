@@ -227,10 +227,6 @@ const beroepenObj = {};
     a.localeCompare(b, currentLang, { sensitivity: 'base' })
   );
 
-  const uniekeBeroepen = Array.from(beroepenMap.values()).sort((a, b) =>
-    a.localeCompare(b, currentLang, { sensitivity: 'base' })
-  );
-
   const suggestiesDomein = uniekeBeroepen.filter((b) =>
     b.toLowerCase().includes(domeinZoek.toLowerCase())
   );
